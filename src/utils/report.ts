@@ -14,8 +14,10 @@ export function generateWeeklyReport(
   const end = endRaw.getTime();
 
   const periodContents = contents.filter((c) => {
-    const t = new Date(c.createdAt).getTime();
-    return t >= start && t <= end && c.status !== "deleted";
+    if (c.status !== "published") return false;
+    if (!c.publishedAt) return false;
+    const t = new Date(c.publishedAt).getTime();
+    return t >= start && t <= end;
   });
 
   const totalContents = periodContents.length;

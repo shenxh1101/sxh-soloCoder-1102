@@ -6,6 +6,8 @@ import type {
   Tag,
   WeeklyReport,
   ViewTrendItem,
+  ContentStatus,
+  StatusHistoryItem,
 } from "@/types";
 import { loadFromStorage, saveToStorage, generateId } from "@/utils/storage";
 import {
@@ -39,6 +41,9 @@ interface AppState {
   duplicateContent: (id: string) => Content;
   pinContent: (id: string, pinned: boolean) => void;
   withdrawContent: (id: string) => void;
+  batchPinContent: (ids: string[], pinned: boolean) => void;
+  batchWithdrawContent: (ids: string[]) => void;
+  batchDeleteContent: (ids: string[]) => void;
 
   createCategory: (data: Partial<Category>) => Category;
   updateCategory: (id: string, data: Partial<Category>) => void;
@@ -130,6 +135,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   createContent: (data) => {
     const now = new Date().toISOString();
+    const initStatus = data.status || "draft";
     const content: Content = {
       id: generateId("ctn"),
       title: data.title || "未命名内容",
@@ -137,7 +143,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       type: data.type || "article",
       coverImage: data.coverImage,
       content: data.content || "",
-      status: data.status || "draft",
+      status: initStatus,
       categoryId: data.categoryId || "cat_announce",
       tags: data.tags || [],
       views: 0,
@@ -147,10 +153,13 @@ export const useAppStore = create<AppState>((set, get) => ({
       isPinned: data.isPinned || false,
       scheduledAt: data.scheduledAt,
       publishedAt:
-        data.status === "published" ? now : data.publishedAt || undefined,
+        initStatus === "published" ? now : data.publishedAt || undefined,
       author: CURRENT_USER,
       createdAt: now,
       updatedAt: now,
+      statusHistory: [
+        { status: initStatus, changedAt: now, changedBy: CURRENT_USER, note: "创建内容" },
+      ],
     };
     const contents = [content, ...get().contents];
     set({ contents });
@@ -160,9 +169,31 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   updateContent: (id, data) => {
     const now = new Date().toISOString();
-    const contents = get().contents.map((c) =>
-      c.id === id ? { ...c, ...data, updatedAt: now } : c
-    );
+    const contents = get().contents.map((c) => {
+      if (c.id !== id) return c;
+      const next = { ...c, ...data, updatedAt: now };
+      if (data.status && data.status !== c.status) {
+        const history: StatusHistoryItem = {
+          status: data.status as ContentStatus,
+          changedAt: now,
+          changedBy: CURRENT_USER,
+        };
+        const map: Record<ContentStatus, string> = {
+          draft: "保存为草稿",
+          scheduled: "设置定时发布",
+          published: "已发布",
+          reviewing: "提交审核",
+          withdrawn: "撤回已发布",
+          deleted: "删除至回收站",
+        };
+        history.note = map[data.status as ContentStatus] || "状态变更";
+        next.statusHistory = [...(c.statusHistory || []), history];
+        if (data.status === "published" && !next.publishedAt) {
+          next.publishedAt = now;
+        }
+      }
+      return next;
+    });
     set({ contents });
     setTimeout(() => get()._persist(), 0);
   },
@@ -232,6 +263,9 @@ export const useAppStore = create<AppState>((set, get) => ({
       createdAt: now,
       updatedAt: now,
       author: CURRENT_USER,
+      statusHistory: [
+        { status: "draft", changedAt: now, changedBy: CURRENT_USER, note: "复制创建副本" },
+      ],
     };
     const contents = [copy, ...get().contents];
     set({ contents });
@@ -367,21 +401,84 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   checkScheduledContent: () => {
     const now = Date.now();
+    const nowISO = new Date().toISOString();
+    let changed = false;
     const contents = get().contents.map((c) => {
       if (
         c.status === "scheduled" &&
         c.scheduledAt &&
         new Date(c.scheduledAt).getTime() <= now
       ) {
+        changed = true;
         return {
           ...c,
           status: "published" as const,
           publishedAt: c.scheduledAt,
           scheduledAt: undefined,
-          updatedAt: new Date().toISOString(),
+          updatedAt: nowISO,
+          statusHistory: [
+            ...(c.statusHistory || []),
+            { status: "published" as const, changedAt: nowISO, changedBy: CURRENT_USER, note: "定时发布自动生效" },
+          ],
         };
       }
       return c;
+    });
+    if (changed) {
+      set({ contents });
+      setTimeout(() => get()._persist(), 0);
+    }
+  },
+
+  batchPinContent: (ids, pinned) => {
+    if (ids.length === 0) return;
+    const now = new Date().toISOString();
+    const idSet = new Set(ids);
+    const contents = get().contents.map((c) =>
+      idSet.has(c.id) ? { ...c, isPinned: pinned, updatedAt: now } : c
+    );
+    set({ contents });
+    setTimeout(() => get()._persist(), 0);
+  },
+
+  batchWithdrawContent: (ids) => {
+    if (ids.length === 0) return;
+    const now = new Date().toISOString();
+    const idSet = new Set(ids);
+    const contents = get().contents.map((c) => {
+      if (!idSet.has(c.id)) return c;
+      if (c.status !== "published") return c;
+      return {
+        ...c,
+        status: "withdrawn" as const,
+        updatedAt: now,
+        statusHistory: [
+          ...(c.statusHistory || []),
+          { status: "withdrawn" as const, changedAt: now, changedBy: CURRENT_USER, note: "批量撤回" },
+        ],
+      };
+    });
+    set({ contents });
+    setTimeout(() => get()._persist(), 0);
+  },
+
+  batchDeleteContent: (ids) => {
+    if (ids.length === 0) return;
+    const now = new Date().toISOString();
+    const idSet = new Set(ids);
+    const contents = get().contents.map((c) => {
+      if (!idSet.has(c.id) || c.status === "deleted") return c;
+      return {
+        ...c,
+        status: "deleted" as const,
+        deletedAt: now,
+        deleter: CURRENT_USER,
+        updatedAt: now,
+        statusHistory: [
+          ...(c.statusHistory || []),
+          { status: "deleted" as const, changedAt: now, changedBy: CURRENT_USER, note: "批量删除" },
+        ],
+      };
     });
     set({ contents });
     setTimeout(() => get()._persist(), 0);

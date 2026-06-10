@@ -7,6 +7,13 @@ export type ContentStatus =
   | "withdrawn"
   | "deleted";
 
+export interface StatusHistoryItem {
+  status: ContentStatus;
+  changedAt: string;
+  changedBy: string;
+  note?: string;
+}
+
 export interface Content {
   id: string;
   title: string;
@@ -29,6 +36,7 @@ export interface Content {
   deleter?: string;
   createdAt: string;
   updatedAt: string;
+  statusHistory?: StatusHistoryItem[];
 }
 
 export interface Category {

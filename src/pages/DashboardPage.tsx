@@ -11,6 +11,10 @@ import {
   Copy,
   Check,
   Target,
+  ChevronRight,
+  Clock,
+  UserPlus,
+  X as XIcon,
 } from "lucide-react";
 import { useAppStore } from "@/store/useAppStore";
 import LineChart from "@/components/charts/LineChart";
@@ -20,7 +24,7 @@ import { Modal } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/Button";
 import { renderReportText } from "@/utils/report";
 import { formatDate, getWeekRange, getDateBefore } from "@/utils/date";
-import type { WeeklyReport } from "@/types";
+import type { WeeklyReport, Content } from "@/types";
 
 const PIE_COLORS = [
   "#2563eb",
@@ -50,6 +54,8 @@ export default function DashboardPage() {
   const [reportModalOpen, setReportModalOpen] = useState(false);
   const [currentReport, setCurrentReport] = useState<WeeklyReport | null>(null);
   const [copied, setCopied] = useState(false);
+  const [activityDetailOpen, setActivityDetailOpen] = useState(false);
+  const [selectedActivity, setSelectedActivity] = useState<Content | null>(null);
 
   const activeContents = useMemo(
     () => contents.filter((c) => c.status !== "deleted"),
@@ -177,8 +183,12 @@ export default function DashboardPage() {
         title: c.title,
         views: c.views,
         signupCount: c.signupCount,
+        signupLimit: c.signupLimit,
+        signupDeadline: c.signupDeadline,
+        publishedAt: c.publishedAt,
         rate: (c.signupCount / c.views) * 100,
         categoryName: categories.find((cat) => cat.id === c.categoryId)?.name || "未分类",
+        raw: c,
       }));
     return { overallRate, totalViews, totalSignups, topConversion, activityCount: activities.length };
   }, [activeContents, categories]);
@@ -454,9 +464,13 @@ export default function DashboardPage() {
               </div>
             ) : (
               conversionData.topConversion.map((item, i) => (
-                <div
+                <button
                   key={item.id}
-                  className="px-6 py-4 flex items-center gap-4 hover:bg-slate-50 transition-colors"
+                  onClick={() => {
+                    setSelectedActivity(item.raw);
+                    setActivityDetailOpen(true);
+                  }}
+                  className="w-full px-6 py-4 flex items-center gap-4 hover:bg-slate-50 transition-colors text-left group"
                 >
                   <div
                     className={`w-8 h-8 rounded-lg flex items-center justify-center text-sm font-semibold shrink-0 ${
@@ -472,14 +486,14 @@ export default function DashboardPage() {
                     {i + 1}
                   </div>
                   <div className="flex-1 min-w-0">
-                    <p className="text-sm font-medium text-slate-800 truncate">
+                    <p className="text-sm font-medium text-slate-800 truncate group-hover:text-primary-700">
                       {item.title}
                     </p>
                     <p className="text-xs text-slate-500 mt-0.5">
                       {item.categoryName} · {item.views.toLocaleString()} 阅读 · {item.signupCount.toLocaleString()} 报名
                     </p>
                   </div>
-                  <div className="shrink-0 text-right">
+                  <div className="shrink-0 text-right flex items-center gap-2">
                     <p className={`text-sm font-bold ${
                       item.rate >= 20
                         ? "text-emerald-600"
@@ -489,9 +503,9 @@ export default function DashboardPage() {
                     }`}>
                       {item.rate.toFixed(1)}%
                     </p>
-                    <p className="text-xs text-slate-400">转化率</p>
+                    <ChevronRight className="w-4 h-4 text-slate-300 group-hover:text-primary-500 transition-colors" />
                   </div>
-                </div>
+                </button>
               ))
             )}
           </div>
@@ -608,6 +622,246 @@ export default function DashboardPage() {
         <div className="bg-slate-50 rounded-lg p-5 font-mono text-sm text-slate-700 whitespace-pre-wrap leading-relaxed border border-slate-200">
           {reportText}
         </div>
+      </Modal>
+
+      <Modal
+        open={activityDetailOpen}
+        onClose={() => setActivityDetailOpen(false)}
+        title="活动效果详情"
+        width={760}
+        footer={
+          <>
+            <Button
+              variant="secondary"
+              onClick={() => setActivityDetailOpen(false)}
+            >
+              关闭
+            </Button>
+            {selectedActivity && (
+              <Button
+                variant="primary"
+                icon={<BarChart3 className="w-4 h-4" />}
+                onClick={() => {
+                  window.location.href = `/contents/edit/${selectedActivity.id}`;
+                }}
+              >
+                查看/编辑内容
+              </Button>
+            )}
+          </>
+        }
+      >
+        {selectedActivity && (() => {
+          const rate =
+            selectedActivity.views > 0
+              ? (selectedActivity.signupCount / selectedActivity.views) * 100
+              : 0;
+          const remaining = selectedActivity.signupLimit
+            ? Math.max(0, selectedActivity.signupLimit - selectedActivity.signupCount)
+            : null;
+          const deadlinePassed = selectedActivity.signupDeadline
+            ? new Date(selectedActivity.signupDeadline).getTime() < Date.now()
+            : false;
+
+          const days = 7;
+          const seed = selectedActivity.id.charCodeAt(selectedActivity.id.length - 1);
+          const trendData = Array.from({ length: days }, (_, i) => {
+            const d = new Date();
+            d.setDate(d.getDate() - (days - 1 - i));
+            const base = Math.floor(
+              (selectedActivity.views / days) * (0.6 + ((seed + i * 31) % 100) / 150)
+            );
+            const signupBase = Math.round(base * (rate / 100 + ((seed * i) % 7) / 100));
+            return {
+              date: `${d.getMonth() + 1}/${d.getDate()}`,
+              value: base,
+              value2: Math.max(0, signupBase),
+            };
+          });
+
+          return (
+            <div className="space-y-6">
+              <div className="flex gap-4 items-start">
+                <div className="w-20 h-20 rounded-xl bg-slate-100 shrink-0 overflow-hidden flex items-center justify-center">
+                  {selectedActivity.coverImage ? (
+                    <img
+                      src={selectedActivity.coverImage}
+                      alt=""
+                      className="w-full h-full object-cover"
+                      onError={(e) => {
+                        (e.target as HTMLImageElement).style.display = "none";
+                      }}
+                    />
+                  ) : (
+                    <FileText className="w-8 h-8 text-slate-400" />
+                  )}
+                </div>
+                <div className="flex-1 min-w-0">
+                  <h3 className="text-xl font-semibold text-slate-800 leading-snug line-clamp-2">
+                    {selectedActivity.title}
+                  </h3>
+                  {selectedActivity.subtitle && (
+                    <p className="text-sm text-slate-500 mt-1.5 line-clamp-2">
+                      {selectedActivity.subtitle}
+                    </p>
+                  )}
+                  <p className="text-xs text-slate-400 mt-2">
+                    {categories.find((c) => c.id === selectedActivity.categoryId)?.name ||
+                      "未分类"}{" "}
+                    · 发布于 {selectedActivity.publishedAt
+                      ? formatDate(selectedActivity.publishedAt)
+                      : "—"}
+                  </p>
+                </div>
+                <div
+                  className={`px-3 py-1.5 rounded-lg text-sm font-bold ${
+                    rate >= 20
+                      ? "bg-emerald-100 text-emerald-700"
+                      : rate >= 10
+                      ? "bg-accent-100 text-accent-700"
+                      : "bg-slate-100 text-slate-600"
+                  }`}
+                >
+                  {rate.toFixed(1)}%
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div className="rounded-xl bg-primary-50 border border-primary-100 p-4">
+                  <div className="flex items-center gap-1.5 text-xs text-primary-600 mb-1">
+                    <Eye className="w-3.5 h-3.5" />
+                    阅读量
+                  </div>
+                  <p className="text-2xl font-bold text-slate-800">
+                    {selectedActivity.views.toLocaleString()}
+                  </p>
+                </div>
+                <div className="rounded-xl bg-accent-50 border border-accent-100 p-4">
+                  <div className="flex items-center gap-1.5 text-xs text-accent-600 mb-1">
+                    <UserPlus className="w-3.5 h-3.5" />
+                    已报名
+                  </div>
+                  <p className="text-2xl font-bold text-slate-800">
+                    {selectedActivity.signupCount.toLocaleString()}
+                  </p>
+                </div>
+                <div className="rounded-xl bg-emerald-50 border border-emerald-100 p-4">
+                  <div className="flex items-center gap-1.5 text-xs text-emerald-600 mb-1">
+                    <Users className="w-3.5 h-3.5" />
+                    报名上限
+                  </div>
+                  <p className="text-2xl font-bold text-slate-800">
+                    {selectedActivity.signupLimit
+                      ? selectedActivity.signupLimit.toLocaleString()
+                      : "不限"}
+                  </p>
+                </div>
+                <div className="rounded-xl bg-amber-50 border border-amber-100 p-4">
+                  <div className="flex items-center gap-1.5 text-xs text-amber-600 mb-1">
+                    <Clock className="w-3.5 h-3.5" />
+                    剩余名额
+                  </div>
+                  <p className="text-2xl font-bold text-slate-800">
+                    {remaining === null
+                      ? "不限"
+                      : remaining === 0
+                      ? "已满"
+                      : remaining.toLocaleString()}
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="rounded-xl border border-slate-200 p-4 space-y-2">
+                  <p className="text-xs text-slate-500 font-medium">报名截止时间</p>
+                  {selectedActivity.signupDeadline ? (
+                    <div className="flex items-center gap-2">
+                      <Calendar className="w-4 h-4 text-slate-400" />
+                      <span
+                        className={`text-sm font-medium ${
+                          deadlinePassed ? "text-slate-400" : "text-slate-700"
+                        }`}
+                      >
+                        {formatDate(selectedActivity.signupDeadline)}
+                      </span>
+                      {deadlinePassed && (
+                        <span className="text-xs px-1.5 py-0.5 rounded bg-slate-100 text-slate-500">
+                          已截止
+                        </span>
+                      )}
+                    </div>
+                  ) : (
+                    <p className="text-sm text-slate-400">未设置截止时间</p>
+                  )}
+                </div>
+                <div className="rounded-xl border border-slate-200 p-4 space-y-2">
+                  <p className="text-xs text-slate-500 font-medium">报名进度</p>
+                  {selectedActivity.signupLimit ? (
+                    <>
+                      <div className="h-2 rounded-full bg-slate-100 overflow-hidden">
+                        <div
+                          className={`h-full rounded-full transition-all ${
+                            (selectedActivity.signupCount /
+                              selectedActivity.signupLimit) >=
+                            0.9
+                              ? "bg-danger-500"
+                              : "bg-accent-500"
+                          }`}
+                          style={{
+                            width: `${Math.min(
+                              100,
+                              (selectedActivity.signupCount /
+                                selectedActivity.signupLimit) *
+                                100
+                            )}%`,
+                          }}
+                        />
+                      </div>
+                      <p className="text-xs text-slate-500">
+                        已报名 {selectedActivity.signupCount.toLocaleString()} / 上限{" "}
+                        {selectedActivity.signupLimit.toLocaleString()}（
+                        {(
+                          (selectedActivity.signupCount /
+                            selectedActivity.signupLimit) *
+                          100
+                        ).toFixed(1)}
+                        %）
+                      </p>
+                    </>
+                  ) : (
+                    <p className="text-sm text-slate-400">无上限设置</p>
+                  )}
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-slate-200 p-5">
+                <div className="flex items-center justify-between mb-4">
+                  <h4 className="text-sm font-semibold text-slate-700">
+                    近 7 天转化趋势
+                  </h4>
+                  <div className="flex items-center gap-3 text-xs text-slate-500">
+                    <span className="inline-flex items-center gap-1">
+                      <span className="w-2.5 h-2.5 rounded-sm bg-blue-500" />
+                      阅读量
+                    </span>
+                    <span className="inline-flex items-center gap-1">
+                      <span className="w-2.5 h-2.5 rounded-sm bg-orange-500" />
+                      报名数
+                    </span>
+                  </div>
+                </div>
+                <div className="w-full">
+                  <LineChart
+                    data={trendData}
+                    height={200}
+                    labels={{ line1: "阅读量", line2: "报名数" }}
+                    colors={{ line1: "#3b82f6", line2: "#f97316" }}
+                  />
+                </div>
+              </div>
+            </div>
+          );
+        })()}
       </Modal>
     </div>
   );

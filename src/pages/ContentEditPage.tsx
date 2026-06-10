@@ -10,10 +10,18 @@ import {
   CalendarClock,
   AlertCircle,
   Rocket,
+  History,
+  FileText,
+  Rocket as RocketIcon,
+  Undo2,
+  Trash2,
+  Clock,
+  CheckCircle2,
 } from "lucide-react";
 import { useAppStore } from "@/store/useAppStore";
 import { cn } from "@/lib/utils";
-import type { ContentType } from "@/types";
+import type { ContentType, ContentStatus } from "@/types";
+import { STATUS_BADGE_MAP } from "@/types";
 import RichEditor from "@/components/content/RichEditor";
 import CoverUploader from "@/components/content/CoverUploader";
 import ActivityConfig from "@/components/content/ActivityConfig";
@@ -375,6 +383,99 @@ export default function ContentEditPage() {
               aspect="16/9"
             />
           </div>
+
+          {isEdit && existing && (
+            <div className="bg-white rounded-xl border border-slate-200 p-6 space-y-4">
+              <div className="flex items-center gap-2">
+                <History className="w-5 h-5 text-slate-500" />
+                <h2 className="text-lg font-semibold text-slate-800">发布记录</h2>
+              </div>
+              <div className="space-y-0">
+                {(existing.statusHistory || []).length === 0 ? (
+                  <p className="text-sm text-slate-400 py-4 text-center">
+                    暂无状态变更记录
+                  </p>
+                ) : (
+                  (existing.statusHistory || [])
+                    .slice()
+                    .reverse()
+                    .map((item, idx, arr) => {
+                      const IconComp = (() => {
+                        switch (item.status) {
+                          case "published":
+                            return RocketIcon;
+                          case "scheduled":
+                            return Clock;
+                          case "withdrawn":
+                            return Undo2;
+                          case "deleted":
+                            return Trash2;
+                          case "reviewing":
+                            return CheckCircle2;
+                          default:
+                            return FileText;
+                        }
+                      })();
+                      const colorClass = (() => {
+                        switch (item.status) {
+                          case "published":
+                            return "bg-emerald-100 text-emerald-600";
+                          case "scheduled":
+                            return "bg-amber-100 text-amber-600";
+                          case "withdrawn":
+                            return "bg-slate-200 text-slate-600";
+                          case "deleted":
+                            return "bg-red-100 text-red-600";
+                          case "reviewing":
+                            return "bg-orange-100 text-orange-600";
+                          default:
+                            return "bg-blue-100 text-blue-600";
+                        }
+                      })();
+                      return (
+                        <div key={idx} className="flex gap-3 relative">
+                          {idx < arr.length - 1 && (
+                            <div
+                              className="absolute left-[14px] top-7 w-px h-[calc(100%-20px)] bg-slate-200"
+                              aria-hidden
+                            />
+                          )}
+                          <div
+                            className={cn(
+                              "w-7 h-7 rounded-full flex items-center justify-center shrink-0 relative z-10",
+                              colorClass
+                            )}
+                          >
+                            <IconComp className="w-3.5 h-3.5" />
+                          </div>
+                          <div className="flex-1 pb-5">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span
+                                className={cn(
+                                  "badge-base",
+                                  STATUS_BADGE_MAP[item.status as ContentStatus].className
+                                )}
+                              >
+                                {STATUS_BADGE_MAP[item.status as ContentStatus].label}
+                              </span>
+                              <span className="text-xs text-slate-500">
+                                {new Date(item.changedAt).toLocaleString("zh-CN")}
+                              </span>
+                              <span className="text-xs text-slate-400">· {item.changedBy}</span>
+                            </div>
+                            {item.note && (
+                              <p className="text-sm text-slate-600 mt-1.5">
+                                {item.note}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })
+                )}
+              </div>
+            </div>
+          )}
         </div>
       </div>
 
