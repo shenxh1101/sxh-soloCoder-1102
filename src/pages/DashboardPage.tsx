@@ -1,0 +1,495 @@
+import { useMemo, useState } from "react";
+import {
+  BarChart3,
+  FileText,
+  Eye,
+  Users,
+  TrendingUp,
+  Calendar,
+  Newspaper,
+  FileSpreadsheet,
+  Copy,
+  Check,
+} from "lucide-react";
+import { useAppStore } from "@/store/useAppStore";
+import LineChart from "@/components/charts/LineChart";
+import BarChart from "@/components/charts/BarChart";
+import PieChart from "@/components/charts/PieChart";
+import { Modal } from "@/components/ui/Modal";
+import { Button } from "@/components/ui/Button";
+import { renderReportText } from "@/utils/report";
+import { formatDate, getWeekRange, getDateBefore } from "@/utils/date";
+import type { WeeklyReport } from "@/types";
+
+const PIE_COLORS = [
+  "#2563eb",
+  "#f97316",
+  "#10b981",
+  "#f59e0b",
+  "#8b5cf6",
+  "#ec4899",
+  "#06b6d4",
+  "#84cc16",
+];
+
+type TrendRange = "7d" | "14d";
+type ReportRangePreset = "thisWeek" | "lastWeek" | "custom";
+
+export default function DashboardPage() {
+  const { contents, categories, viewTrends, generateWeeklyReport } = useAppStore();
+
+  const [trendRange, setTrendRange] = useState<TrendRange>("14d");
+  const [reportPreset, setReportPreset] = useState<ReportRangePreset>("thisWeek");
+  const [reportStartDate, setReportStartDate] = useState<string>(
+    formatDate(getWeekRange().start, "date")
+  );
+  const [reportEndDate, setReportEndDate] = useState<string>(
+    formatDate(getWeekRange().end, "date")
+  );
+  const [reportModalOpen, setReportModalOpen] = useState(false);
+  const [currentReport, setCurrentReport] = useState<WeeklyReport | null>(null);
+  const [copied, setCopied] = useState(false);
+
+  const activeContents = useMemo(
+    () => contents.filter((c) => c.status !== "deleted"),
+    [contents]
+  );
+
+  const stats = useMemo(() => {
+    const totalCount = activeContents.length;
+    const publishedCount = activeContents.filter(
+      (c) => c.status === "published"
+    ).length;
+    const draftReviewCount = activeContents.filter(
+      (c) => c.status === "draft" || c.status === "reviewing"
+    ).length;
+    const totalViews = activeContents.reduce((sum, c) => sum + c.views, 0);
+    const totalSignups = activeContents.reduce(
+      (sum, c) => sum + c.signupCount,
+      0
+    );
+    const sevenDaysAgo = getDateBefore(7).getTime();
+    const weeklyPublished = activeContents.filter(
+      (c) => new Date(c.createdAt).getTime() >= sevenDaysAgo
+    ).length;
+
+    return [
+      {
+        label: "内容总数",
+        value: totalCount.toLocaleString(),
+        change: "+12",
+        icon: FileText,
+        color: "from-blue-500 to-blue-600",
+      },
+      {
+        label: "已发布",
+        value: publishedCount.toLocaleString(),
+        change: "+5",
+        icon: Eye,
+        color: "from-emerald-500 to-emerald-600",
+      },
+      {
+        label: "草稿待审",
+        value: draftReviewCount.toLocaleString(),
+        change: "-2",
+        icon: FileSpreadsheet,
+        color: "from-violet-500 to-violet-600",
+      },
+      {
+        label: "总阅读量",
+        value: totalViews.toLocaleString(),
+        change: "+8.5%",
+        icon: BarChart3,
+        color: "from-orange-500 to-orange-600",
+      },
+      {
+        label: "总报名数",
+        value: totalSignups.toLocaleString(),
+        change: "+23",
+        icon: Users,
+        color: "from-pink-500 to-pink-600",
+      },
+      {
+        label: "本周发布",
+        value: weeklyPublished.toLocaleString(),
+        change: "+3",
+        icon: Calendar,
+        color: "from-cyan-500 to-cyan-600",
+      },
+    ];
+  }, [activeContents]);
+
+  const lineChartData = useMemo(() => {
+    const sliced =
+      trendRange === "7d" ? viewTrends.slice(-7) : viewTrends;
+    return sliced.map((t) => ({
+      date: t.date.slice(5),
+      value: t.views,
+      value2: t.signups,
+    }));
+  }, [viewTrends, trendRange]);
+
+  const barChartData = useMemo(() => {
+    const sliced =
+      trendRange === "7d" ? viewTrends.slice(-7) : viewTrends;
+    return sliced.map((t) => ({
+      label: t.date.slice(5),
+      value: t.publishes,
+    }));
+  }, [viewTrends, trendRange]);
+
+  const pieChartData = useMemo(() => {
+    const categoryMap = new Map(categories.map((c) => [c.id, c.name]));
+    const countMap = new Map<string, number>();
+    activeContents.forEach((c) => {
+      const name = categoryMap.get(c.categoryId) || "未分类";
+      countMap.set(name, (countMap.get(name) || 0) + 1);
+    });
+    const entries = Array.from(countMap.entries());
+    return entries.map(([label, value], i) => ({
+      label,
+      value,
+      color: PIE_COLORS[i % PIE_COLORS.length],
+    }));
+  }, [activeContents, categories]);
+
+  const hotContents = useMemo(() => {
+    return [...activeContents]
+      .filter((c) => c.status === "published")
+      .sort((a, b) => b.views - a.views)
+      .slice(0, 5);
+  }, [activeContents]);
+
+  const getCategoryName = (id: string) =>
+    categories.find((c) => c.id === id)?.name || "未分类";
+
+  const resolveReportRange = () => {
+    if (reportPreset === "thisWeek") {
+      const { start, end } = getWeekRange();
+      return {
+        start: formatDate(start, "date"),
+        end: formatDate(end, "date"),
+      };
+    }
+    if (reportPreset === "lastWeek") {
+      const now = new Date();
+      now.setDate(now.getDate() - 7);
+      const { start, end } = getWeekRange(now);
+      return {
+        start: formatDate(start, "date"),
+        end: formatDate(end, "date"),
+      };
+    }
+    return { start: reportStartDate, end: reportEndDate };
+  };
+
+  const handleGenerateReport = () => {
+    const { start, end } = resolveReportRange();
+    if (!start || !end) return;
+    const report = generateWeeklyReport(start, end);
+    setCurrentReport(report);
+    setReportModalOpen(true);
+  };
+
+  const handleCopyReport = async () => {
+    if (!currentReport) return;
+    const text = renderReportText(currentReport);
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      const textarea = document.createElement("textarea");
+      textarea.value = text;
+      document.body.appendChild(textarea);
+      textarea.select();
+      document.execCommand("copy");
+      document.body.removeChild(textarea);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    }
+  };
+
+  const reportText = currentReport ? renderReportText(currentReport) : "";
+
+  return (
+    <div className="space-y-6">
+      <div className="flex items-center justify-between">
+        <div>
+          <h1 className="text-2xl font-bold text-slate-800">数据概览</h1>
+          <p className="text-sm text-slate-500 mt-1">
+            社区内容运营数据总览
+          </p>
+        </div>
+        <div className="flex items-center gap-2 text-sm text-slate-500">
+          <TrendingUp className="w-4 h-4 text-emerald-500" />
+          <span>较上周增长 12.5%</span>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
+        {stats.map((stat) => {
+          const Icon = stat.icon;
+          const isPositive = !stat.change.startsWith("-");
+          return (
+            <div
+              key={stat.label}
+              className="bg-white rounded-xl border border-slate-200 p-5 hover:shadow-card-hover transition-shadow duration-200"
+            >
+              <div className="flex items-start justify-between">
+                <div>
+                  <p className="text-sm text-slate-500">{stat.label}</p>
+                  <p className="text-2xl font-bold text-slate-800 mt-2">
+                    {stat.value}
+                  </p>
+                </div>
+                <div
+                  className={`w-11 h-11 rounded-xl bg-gradient-to-br ${stat.color} flex items-center justify-center shadow-sm`}
+                >
+                  <Icon className="w-5 h-5 text-white" />
+                </div>
+              </div>
+              <div className="flex items-center gap-1 mt-3 text-xs">
+                <TrendingUp
+                  className={`w-3.5 h-3.5 ${
+                    isPositive ? "text-emerald-500" : "text-danger-500 rotate-180"
+                  }`}
+                />
+                <span
+                  className={`font-medium ${
+                    isPositive ? "text-emerald-600" : "text-danger-600"
+                  }`}
+                >
+                  {stat.change}
+                </span>
+                <span className="text-slate-400">较上周</span>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <div className="lg:col-span-2 bg-white rounded-xl border border-slate-200 p-6">
+          <div className="flex items-center justify-between mb-5">
+            <h2 className="text-lg font-semibold text-slate-800">
+              阅读量 &amp; 报名数趋势
+            </h2>
+            <div className="flex items-center gap-1 bg-slate-100 rounded-lg p-1">
+              <button
+                className={`px-3 py-1.5 text-xs font-medium rounded-md transition-all ${
+                  trendRange === "7d"
+                    ? "bg-white text-primary-600 shadow-sm"
+                    : "text-slate-600 hover:text-slate-800"
+                }`}
+                onClick={() => setTrendRange("7d")}
+              >
+                近7天
+              </button>
+              <button
+                className={`px-3 py-1.5 text-xs font-medium rounded-md transition-all ${
+                  trendRange === "14d"
+                    ? "bg-white text-primary-600 shadow-sm"
+                    : "text-slate-600 hover:text-slate-800"
+                }`}
+                onClick={() => setTrendRange("14d")}
+              >
+                近14天
+              </button>
+            </div>
+          </div>
+          <div className="w-full">
+            <LineChart
+              data={lineChartData}
+              height={260}
+              labels={{ line1: "阅读量", line2: "报名数" }}
+              colors={{ line1: "#3b82f6", line2: "#f97316" }}
+            />
+          </div>
+        </div>
+
+        <div className="bg-white rounded-xl border border-slate-200 p-6">
+          <div className="flex items-center justify-between mb-5">
+            <h2 className="text-lg font-semibold text-slate-800">
+              内容发布统计
+            </h2>
+            <Newspaper className="w-5 h-5 text-slate-400" />
+          </div>
+          <div className="w-full">
+            <BarChart data={barChartData} height={260} />
+          </div>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <div className="lg:col-span-1 bg-white rounded-xl border border-slate-200 p-6">
+          <h2 className="text-lg font-semibold text-slate-800 mb-5">
+            栏目分布
+          </h2>
+          <div className="w-full flex justify-center">
+            <PieChart data={pieChartData} size={240} />
+          </div>
+        </div>
+
+        <div className="lg:col-span-2 bg-white rounded-xl border border-slate-200 overflow-hidden">
+          <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
+            <h2 className="text-lg font-semibold text-slate-800">热门内容</h2>
+            <span className="text-xs text-slate-400">按浏览量排序 · TOP 5</span>
+          </div>
+          <div className="divide-y divide-slate-100">
+            {hotContents.length === 0 ? (
+              <div className="px-6 py-12 text-center text-sm text-slate-400">
+                暂无已发布内容
+              </div>
+            ) : (
+              hotContents.map((c, i) => (
+                <div
+                  key={c.id}
+                  className="px-6 py-4 flex items-center gap-4 hover:bg-slate-50 transition-colors"
+                >
+                  <div
+                    className={`w-8 h-8 rounded-lg flex items-center justify-center text-sm font-semibold shrink-0 ${
+                      i === 0
+                        ? "bg-amber-100 text-amber-700"
+                        : i === 1
+                        ? "bg-slate-200 text-slate-700"
+                        : i === 2
+                        ? "bg-orange-100 text-orange-700"
+                        : "bg-slate-100 text-slate-500"
+                    }`}
+                  >
+                    {i + 1}
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <p className="text-sm font-medium text-slate-800 truncate">
+                      {c.title}
+                    </p>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      {formatDate(c.createdAt, "date")} · {getCategoryName(c.categoryId)}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1.5 text-sm font-medium text-slate-700 shrink-0">
+                    <Eye className="w-4 h-4 text-slate-400" />
+                    {c.views.toLocaleString()}
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      </div>
+
+      <div className="bg-white rounded-xl border border-slate-200 p-6">
+        <div className="flex items-center justify-between mb-5">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-primary-500 to-primary-600 flex items-center justify-center shadow-sm">
+              <FileSpreadsheet className="w-5 h-5 text-white" />
+            </div>
+            <div>
+              <h2 className="text-lg font-semibold text-slate-800">社区周报</h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                一键生成指定周期的内容运营周报
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 items-end">
+          <div className="sm:col-span-3">
+            <label className="block text-sm font-medium text-slate-700 mb-1.5">
+              时间范围
+            </label>
+            <select
+              className="input-base"
+              value={reportPreset}
+              onChange={(e) => {
+                const preset = e.target.value as ReportRangePreset;
+                setReportPreset(preset);
+                if (preset === "thisWeek") {
+                  const { start, end } = getWeekRange();
+                  setReportStartDate(formatDate(start, "date"));
+                  setReportEndDate(formatDate(end, "date"));
+                } else if (preset === "lastWeek") {
+                  const now = new Date();
+                  now.setDate(now.getDate() - 7);
+                  const { start, end } = getWeekRange(now);
+                  setReportStartDate(formatDate(start, "date"));
+                  setReportEndDate(formatDate(end, "date"));
+                }
+              }}
+            >
+              <option value="thisWeek">本周</option>
+              <option value="lastWeek">上周</option>
+              <option value="custom">自定义</option>
+            </select>
+          </div>
+
+          <div className="sm:col-span-3">
+            <label className="block text-sm font-medium text-slate-700 mb-1.5">
+              开始日期
+            </label>
+            <input
+              type="date"
+              className="input-base"
+              value={reportStartDate}
+              disabled={reportPreset !== "custom"}
+              onChange={(e) => setReportStartDate(e.target.value)}
+            />
+          </div>
+
+          <div className="sm:col-span-3">
+            <label className="block text-sm font-medium text-slate-700 mb-1.5">
+              结束日期
+            </label>
+            <input
+              type="date"
+              className="input-base"
+              value={reportEndDate}
+              disabled={reportPreset !== "custom"}
+              onChange={(e) => setReportEndDate(e.target.value)}
+            />
+          </div>
+
+          <div className="sm:col-span-3">
+            <Button
+              variant="primary"
+              className="w-full"
+              icon={<FileSpreadsheet className="w-4 h-4" />}
+              onClick={handleGenerateReport}
+            >
+              一键生成周报
+            </Button>
+          </div>
+        </div>
+      </div>
+
+      <Modal
+        open={reportModalOpen}
+        onClose={() => setReportModalOpen(false)}
+        title="社区周报预览"
+        width={680}
+        footer={
+          <>
+            <Button
+              variant="secondary"
+              onClick={() => setReportModalOpen(false)}
+            >
+              关闭
+            </Button>
+            <Button
+              variant="primary"
+              icon={copied ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+              onClick={handleCopyReport}
+            >
+              {copied ? "已复制" : "复制文本"}
+            </Button>
+          </>
+        }
+      >
+        <div className="bg-slate-50 rounded-lg p-5 font-mono text-sm text-slate-700 whitespace-pre-wrap leading-relaxed border border-slate-200">
+          {reportText}
+        </div>
+      </Modal>
+    </div>
+  );
+}
