@@ -10,6 +10,7 @@ import {
   FileSpreadsheet,
   Copy,
   Check,
+  Target,
 } from "lucide-react";
 import { useAppStore } from "@/store/useAppStore";
 import LineChart from "@/components/charts/LineChart";
@@ -159,6 +160,28 @@ export default function DashboardPage() {
       .sort((a, b) => b.views - a.views)
       .slice(0, 5);
   }, [activeContents]);
+
+  const conversionData = useMemo(() => {
+    const activities = activeContents.filter(
+      (c) => c.type === "activity" && c.status === "published"
+    );
+    const totalViews = activities.reduce((sum, c) => sum + c.views, 0);
+    const totalSignups = activities.reduce((sum, c) => sum + c.signupCount, 0);
+    const overallRate = totalViews > 0 ? (totalSignups / totalViews) * 100 : 0;
+    const topConversion = [...activities]
+      .filter((c) => c.views > 0)
+      .sort((a, b) => (b.signupCount / b.views) - (a.signupCount / a.views))
+      .slice(0, 5)
+      .map((c) => ({
+        id: c.id,
+        title: c.title,
+        views: c.views,
+        signupCount: c.signupCount,
+        rate: (c.signupCount / c.views) * 100,
+        categoryName: categories.find((cat) => cat.id === c.categoryId)?.name || "未分类",
+      }));
+    return { overallRate, totalViews, totalSignups, topConversion, activityCount: activities.length };
+  }, [activeContents, categories]);
 
   const getCategoryName = (id: string) =>
     categories.find((c) => c.id === id)?.name || "未分类";
@@ -371,6 +394,102 @@ export default function DashboardPage() {
                   <div className="flex items-center gap-1.5 text-sm font-medium text-slate-700 shrink-0">
                     <Eye className="w-4 h-4 text-slate-400" />
                     {c.views.toLocaleString()}
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <div className="bg-white rounded-xl border border-slate-200 p-6">
+          <div className="flex items-center gap-3 mb-5">
+            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-accent-500 to-accent-600 flex items-center justify-center shadow-sm">
+              <Target className="w-5 h-5 text-white" />
+            </div>
+            <div>
+              <h2 className="text-lg font-semibold text-slate-800">报名转化率</h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                活动阅读 → 报名转化分析
+              </p>
+            </div>
+          </div>
+          <div className="text-center py-4">
+            <p className="text-4xl font-bold text-slate-800">
+              {conversionData.overallRate.toFixed(1)}%
+            </p>
+            <p className="text-sm text-slate-500 mt-2">整体活动转化率</p>
+          </div>
+          <div className="grid grid-cols-2 gap-3 mt-4 pt-4 border-t border-slate-100">
+            <div className="text-center">
+              <p className="text-lg font-semibold text-slate-700">
+                {conversionData.totalViews.toLocaleString()}
+              </p>
+              <p className="text-xs text-slate-500">活动总阅读</p>
+            </div>
+            <div className="text-center">
+              <p className="text-lg font-semibold text-accent-600">
+                {conversionData.totalSignups.toLocaleString()}
+              </p>
+              <p className="text-xs text-slate-500">活动总报名</p>
+            </div>
+          </div>
+          <div className="mt-4 pt-4 border-t border-slate-100 text-center">
+            <p className="text-xs text-slate-400">
+              共 {conversionData.activityCount} 个已发布活动参与统计
+            </p>
+          </div>
+        </div>
+
+        <div className="lg:col-span-2 bg-white rounded-xl border border-slate-200 overflow-hidden">
+          <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
+            <h2 className="text-lg font-semibold text-slate-800">高转化活动 TOP 5</h2>
+            <span className="text-xs text-slate-400">报名/阅读 · 仅统计阅读量 &gt; 0</span>
+          </div>
+          <div className="divide-y divide-slate-100">
+            {conversionData.topConversion.length === 0 ? (
+              <div className="px-6 py-12 text-center text-sm text-slate-400">
+                暂无已发布的活动内容
+              </div>
+            ) : (
+              conversionData.topConversion.map((item, i) => (
+                <div
+                  key={item.id}
+                  className="px-6 py-4 flex items-center gap-4 hover:bg-slate-50 transition-colors"
+                >
+                  <div
+                    className={`w-8 h-8 rounded-lg flex items-center justify-center text-sm font-semibold shrink-0 ${
+                      i === 0
+                        ? "bg-accent-100 text-accent-700"
+                        : i === 1
+                        ? "bg-amber-100 text-amber-700"
+                        : i === 2
+                        ? "bg-emerald-100 text-emerald-700"
+                        : "bg-slate-100 text-slate-500"
+                    }`}
+                  >
+                    {i + 1}
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <p className="text-sm font-medium text-slate-800 truncate">
+                      {item.title}
+                    </p>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      {item.categoryName} · {item.views.toLocaleString()} 阅读 · {item.signupCount.toLocaleString()} 报名
+                    </p>
+                  </div>
+                  <div className="shrink-0 text-right">
+                    <p className={`text-sm font-bold ${
+                      item.rate >= 20
+                        ? "text-emerald-600"
+                        : item.rate >= 10
+                        ? "text-accent-600"
+                        : "text-slate-600"
+                    }`}>
+                      {item.rate.toFixed(1)}%
+                    </p>
+                    <p className="text-xs text-slate-400">转化率</p>
                   </div>
                 </div>
               ))

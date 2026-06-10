@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { Outlet, useLocation } from "react-router-dom";
 import { useAppStore } from "@/store/useAppStore";
 import { cn } from "@/lib/utils";
@@ -76,11 +76,23 @@ export default function AppLayout() {
   const sidebarCollapsed = useAppStore((s) => s.sidebarCollapsed);
   const loading = useAppStore((s) => s.loading);
   const initData = useAppStore((s) => s.initData);
+  const checkScheduledContent = useAppStore((s) => s.checkScheduledContent);
   const location = useLocation();
+  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   useEffect(() => {
     initData();
   }, [initData]);
+
+  useEffect(() => {
+    checkScheduledContent();
+    timerRef.current = setInterval(() => {
+      checkScheduledContent();
+    }, 30000);
+    return () => {
+      if (timerRef.current) clearInterval(timerRef.current);
+    };
+  }, [checkScheduledContent]);
 
   const breadcrumbItems = useMemo(
     () => getBreadcrumbItems(location.pathname),

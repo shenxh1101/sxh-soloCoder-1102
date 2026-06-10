@@ -12,6 +12,7 @@ import {
   Trash2,
   MoreHorizontal,
   X,
+  Undo2,
 } from "lucide-react";
 import { useAppStore } from "@/store/useAppStore";
 import { STATUS_BADGE_MAP, CONTENT_TYPE_MAP } from "@/types";
@@ -23,6 +24,7 @@ export default function ContentListPage() {
   const deleteContent = useAppStore((s) => s.deleteContent);
   const pinContent = useAppStore((s) => s.pinContent);
   const duplicateContent = useAppStore((s) => s.duplicateContent);
+  const withdrawContent = useAppStore((s) => s.withdrawContent);
 
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<string>("all");
@@ -250,6 +252,20 @@ export default function ContentListPage() {
                                 onClick={() => setOpenMenuId(null)}
                               />
                               <div className="absolute right-0 top-full mt-1 w-36 rounded-lg bg-white border border-slate-200 shadow-lg py-1 z-20 text-left">
+                                {content.status === "published" && (
+                                  <button
+                                    onClick={() => {
+                                      withdrawContent(content.id);
+                                      setOpenMenuId(null);
+                                    }}
+                                    className="w-full px-3 py-2 text-left text-sm text-slate-700 hover:bg-slate-50"
+                                  >
+                                    <span className="flex items-center gap-1.5">
+                                      <Undo2 className="w-3.5 h-3.5" />
+                                      撤回
+                                    </span>
+                                  </button>
+                                )}
                                 <button
                                   onClick={() => {
                                     pinContent(

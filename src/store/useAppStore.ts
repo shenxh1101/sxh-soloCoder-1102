@@ -52,6 +52,8 @@ interface AppState {
 
   generateWeeklyReport: (startDate: string, endDate: string) => WeeklyReport;
 
+  checkScheduledContent: () => void;
+
   toggleSidebar: () => void;
   setSidebarCollapsed: (v: boolean) => void;
 
@@ -361,6 +363,28 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ reports });
     setTimeout(() => get()._persist(), 0);
     return report;
+  },
+
+  checkScheduledContent: () => {
+    const now = Date.now();
+    const contents = get().contents.map((c) => {
+      if (
+        c.status === "scheduled" &&
+        c.scheduledAt &&
+        new Date(c.scheduledAt).getTime() <= now
+      ) {
+        return {
+          ...c,
+          status: "published" as const,
+          publishedAt: c.scheduledAt,
+          scheduledAt: undefined,
+          updatedAt: new Date().toISOString(),
+        };
+      }
+      return c;
+    });
+    set({ contents });
+    setTimeout(() => get()._persist(), 0);
   },
 
   toggleSidebar: () =>

@@ -9,7 +9,9 @@ export function generateWeeklyReport(
   categories: Category[]
 ): WeeklyReport {
   const start = new Date(startDate).getTime();
-  const end = new Date(endDate).getTime();
+  const endRaw = new Date(endDate);
+  endRaw.setHours(23, 59, 59, 999);
+  const end = endRaw.getTime();
 
   const periodContents = contents.filter((c) => {
     const t = new Date(c.createdAt).getTime();
