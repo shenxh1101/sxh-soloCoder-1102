@@ -15,6 +15,8 @@ import {
   Clock,
   UserPlus,
   X as XIcon,
+  Megaphone,
+  Pause,
 } from "lucide-react";
 import { useAppStore } from "@/store/useAppStore";
 import LineChart from "@/components/charts/LineChart";
@@ -24,7 +26,9 @@ import { Modal } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/Button";
 import { renderReportText } from "@/utils/report";
 import { formatDate, getWeekRange, getDateBefore } from "@/utils/date";
-import type { WeeklyReport, Content } from "@/types";
+import type { WeeklyReport, Content, PromotionStatus } from "@/types";
+import { PROMOTION_STATUS_MAP } from "@/types";
+import { cn } from "@/lib/utils";
 
 const PIE_COLORS = [
   "#2563eb",
@@ -41,7 +45,15 @@ type TrendRange = "7d" | "14d";
 type ReportRangePreset = "thisWeek" | "lastWeek" | "custom";
 
 export default function DashboardPage() {
-  const { contents, categories, viewTrends, generateWeeklyReport } = useAppStore();
+  const {
+    contents,
+    categories,
+    viewTrends,
+    generateWeeklyReport,
+    ensureDailyStats,
+    setPromotionStatus,
+    setPromotionNote,
+  } = useAppStore();
 
   const [trendRange, setTrendRange] = useState<TrendRange>("14d");
   const [reportPreset, setReportPreset] = useState<ReportRangePreset>("thisWeek");
@@ -56,11 +68,23 @@ export default function DashboardPage() {
   const [copied, setCopied] = useState(false);
   const [activityDetailOpen, setActivityDetailOpen] = useState(false);
   const [selectedActivity, setSelectedActivity] = useState<Content | null>(null);
+  const [promotionNoteInput, setPromotionNoteInput] = useState("");
 
   const activeContents = useMemo(
     () => contents.filter((c) => c.status !== "deleted"),
     [contents]
   );
+
+  const promotionOverview = useMemo(() => {
+    const activities = activeContents.filter((c) => c.type === "activity");
+    const promoting = activities.filter(
+      (c) => c.promotionStatus === "promoting"
+    ).length;
+    const paused = activities.filter(
+      (c) => c.promotionStatus === "paused"
+    ).length;
+    return { promoting, paused };
+  }, [activeContents]);
 
   const stats = useMemo(() => {
     const totalCount = activeContents.length;
@@ -243,6 +267,22 @@ export default function DashboardPage() {
     }
   };
 
+  const handleOpenActivityDetail = (activity: Content) => {
+    setSelectedActivity(activity);
+    setPromotionNoteInput(activity.promotionNote || "");
+    setActivityDetailOpen(true);
+  };
+
+  const handleSavePromotionNote = () => {
+    if (!selectedActivity) return;
+    setPromotionNote(selectedActivity.id, promotionNoteInput);
+  };
+
+  const handleChangePromotionStatus = (status: PromotionStatus) => {
+    if (!selectedActivity) return;
+    setPromotionStatus(selectedActivity.id, status);
+  };
+
   const reportText = currentReport ? renderReportText(currentReport) : "";
 
   return (
@@ -413,42 +453,78 @@ export default function DashboardPage() {
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <div className="bg-white rounded-xl border border-slate-200 p-6">
-          <div className="flex items-center gap-3 mb-5">
-            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-accent-500 to-accent-600 flex items-center justify-center shadow-sm">
-              <Target className="w-5 h-5 text-white" />
+        <div className="space-y-6">
+          <div className="bg-white rounded-xl border border-slate-200 p-6">
+            <div className="flex items-center gap-3 mb-5">
+              <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-accent-500 to-accent-600 flex items-center justify-center shadow-sm">
+                <Target className="w-5 h-5 text-white" />
+              </div>
+              <div>
+                <h2 className="text-lg font-semibold text-slate-800">报名转化率</h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  活动阅读 → 报名转化分析
+                </p>
+              </div>
             </div>
-            <div>
-              <h2 className="text-lg font-semibold text-slate-800">报名转化率</h2>
-              <p className="text-xs text-slate-500 mt-0.5">
-                活动阅读 → 报名转化分析
+            <div className="text-center py-4">
+              <p className="text-4xl font-bold text-slate-800">
+                {conversionData.overallRate.toFixed(1)}%
+              </p>
+              <p className="text-sm text-slate-500 mt-2">整体活动转化率</p>
+            </div>
+            <div className="grid grid-cols-2 gap-3 mt-4 pt-4 border-t border-slate-100">
+              <div className="text-center">
+                <p className="text-lg font-semibold text-slate-700">
+                  {conversionData.totalViews.toLocaleString()}
+                </p>
+                <p className="text-xs text-slate-500">活动总阅读</p>
+              </div>
+              <div className="text-center">
+                <p className="text-lg font-semibold text-accent-600">
+                  {conversionData.totalSignups.toLocaleString()}
+                </p>
+                <p className="text-xs text-slate-500">活动总报名</p>
+              </div>
+            </div>
+            <div className="mt-4 pt-4 border-t border-slate-100 text-center">
+              <p className="text-xs text-slate-400">
+                共 {conversionData.activityCount} 个已发布活动参与统计
               </p>
             </div>
           </div>
-          <div className="text-center py-4">
-            <p className="text-4xl font-bold text-slate-800">
-              {conversionData.overallRate.toFixed(1)}%
-            </p>
-            <p className="text-sm text-slate-500 mt-2">整体活动转化率</p>
-          </div>
-          <div className="grid grid-cols-2 gap-3 mt-4 pt-4 border-t border-slate-100">
-            <div className="text-center">
-              <p className="text-lg font-semibold text-slate-700">
-                {conversionData.totalViews.toLocaleString()}
-              </p>
-              <p className="text-xs text-slate-500">活动总阅读</p>
+
+          <div className="bg-white rounded-xl border border-slate-200 p-6">
+            <div className="flex items-center gap-3 mb-5">
+              <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-violet-500 to-violet-600 flex items-center justify-center shadow-sm">
+                <Megaphone className="w-5 h-5 text-white" />
+              </div>
+              <div>
+                <h2 className="text-lg font-semibold text-slate-800">推广动作概览</h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  活动推广状态统计
+                </p>
+              </div>
             </div>
-            <div className="text-center">
-              <p className="text-lg font-semibold text-accent-600">
-                {conversionData.totalSignups.toLocaleString()}
-              </p>
-              <p className="text-xs text-slate-500">活动总报名</p>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="rounded-xl border border-primary-100 bg-primary-50 p-4 text-center">
+                <div className="w-8 h-8 mx-auto mb-2 rounded-lg bg-primary-100 flex items-center justify-center">
+                  <Megaphone className="w-4 h-4 text-primary-600" />
+                </div>
+                <p className="text-2xl font-bold text-primary-700">
+                  {promotionOverview.promoting}
+                </p>
+                <p className="text-xs text-primary-600 mt-1">推广中</p>
+              </div>
+              <div className="rounded-xl border border-amber-100 bg-amber-50 p-4 text-center">
+                <div className="w-8 h-8 mx-auto mb-2 rounded-lg bg-amber-100 flex items-center justify-center">
+                  <Pause className="w-4 h-4 text-amber-600" />
+                </div>
+                <p className="text-2xl font-bold text-amber-700">
+                  {promotionOverview.paused}
+                </p>
+                <p className="text-xs text-amber-600 mt-1">已暂停</p>
+              </div>
             </div>
-          </div>
-          <div className="mt-4 pt-4 border-t border-slate-100 text-center">
-            <p className="text-xs text-slate-400">
-              共 {conversionData.activityCount} 个已发布活动参与统计
-            </p>
           </div>
         </div>
 
@@ -466,10 +542,7 @@ export default function DashboardPage() {
               conversionData.topConversion.map((item, i) => (
                 <button
                   key={item.id}
-                  onClick={() => {
-                    setSelectedActivity(item.raw);
-                    setActivityDetailOpen(true);
-                  }}
+                  onClick={() => handleOpenActivityDetail(item.raw)}
                   className="w-full px-6 py-4 flex items-center gap-4 hover:bg-slate-50 transition-colors text-left group"
                 >
                   <div
@@ -486,9 +559,23 @@ export default function DashboardPage() {
                     {i + 1}
                   </div>
                   <div className="flex-1 min-w-0">
-                    <p className="text-sm font-medium text-slate-800 truncate group-hover:text-primary-700">
-                      {item.title}
-                    </p>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <p className="text-sm font-medium text-slate-800 truncate group-hover:text-primary-700">
+                        {item.title}
+                      </p>
+                      {(item.raw.promotionStatus === "promoting" ||
+                        item.raw.promotionStatus === "paused") && (
+                        <span
+                          title={item.raw.promotionNote || undefined}
+                          className={cn(
+                            "inline-flex items-center px-2 py-0.5 rounded border text-[11px] font-medium",
+                            PROMOTION_STATUS_MAP[item.raw.promotionStatus].className
+                          )}
+                        >
+                          {PROMOTION_STATUS_MAP[item.raw.promotionStatus].label}
+                        </span>
+                      )}
+                    </div>
                     <p className="text-xs text-slate-500 mt-0.5">
                       {item.categoryName} · {item.views.toLocaleString()} 阅读 · {item.signupCount.toLocaleString()} 报名
                     </p>
@@ -663,21 +750,21 @@ export default function DashboardPage() {
             ? new Date(selectedActivity.signupDeadline).getTime() < Date.now()
             : false;
 
-          const days = 7;
-          const seed = selectedActivity.id.charCodeAt(selectedActivity.id.length - 1);
-          const trendData = Array.from({ length: days }, (_, i) => {
-            const d = new Date();
-            d.setDate(d.getDate() - (days - 1 - i));
-            const base = Math.floor(
-              (selectedActivity.views / days) * (0.6 + ((seed + i * 31) % 100) / 150)
-            );
-            const signupBase = Math.round(base * (rate / 100 + ((seed * i) % 7) / 100));
-            return {
-              date: `${d.getMonth() + 1}/${d.getDate()}`,
-              value: base,
-              value2: Math.max(0, signupBase),
-            };
-          });
+          const freshActivity = useAppStore.getState().contents.find(
+            (c) => c.id === selectedActivity.id
+          ) || selectedActivity;
+          const dailyStats = freshActivity.dailyStats?.length
+            ? freshActivity.dailyStats
+            : ensureDailyStats(freshActivity.id);
+          const slicedStats = dailyStats.slice(-14);
+          const trendData = slicedStats.map((s) => ({
+            date: s.date.slice(5),
+            value: s.views,
+            value2: s.signups,
+          }));
+
+          const currentStatus: PromotionStatus =
+            freshActivity.promotionStatus || "normal";
 
           return (
             <div className="space-y-6">
@@ -697,9 +784,22 @@ export default function DashboardPage() {
                   )}
                 </div>
                 <div className="flex-1 min-w-0">
-                  <h3 className="text-xl font-semibold text-slate-800 leading-snug line-clamp-2">
-                    {selectedActivity.title}
-                  </h3>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h3 className="text-xl font-semibold text-slate-800 leading-snug line-clamp-2">
+                      {selectedActivity.title}
+                    </h3>
+                    {(currentStatus === "promoting" || currentStatus === "paused") && (
+                      <span
+                        title={freshActivity.promotionNote || undefined}
+                        className={cn(
+                          "inline-flex items-center px-2.5 py-1 rounded-lg border text-xs font-medium",
+                          PROMOTION_STATUS_MAP[currentStatus].className
+                        )}
+                      >
+                        {PROMOTION_STATUS_MAP[currentStatus].label}
+                      </span>
+                    )}
+                  </div>
                   {selectedActivity.subtitle && (
                     <p className="text-sm text-slate-500 mt-1.5 line-clamp-2">
                       {selectedActivity.subtitle}
@@ -834,10 +934,68 @@ export default function DashboardPage() {
                 </div>
               </div>
 
+              <div className="rounded-xl border border-slate-200 overflow-hidden">
+                <div className="px-5 py-3 border-b border-slate-200 bg-slate-50">
+                  <h4 className="text-sm font-semibold text-slate-700">
+                    每日数据明细
+                  </h4>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-sm">
+                    <thead>
+                      <tr className="bg-slate-50/50 border-b border-slate-100">
+                        <th className="px-4 py-2.5 text-left text-xs font-medium text-slate-500">
+                          日期
+                        </th>
+                        <th className="px-4 py-2.5 text-right text-xs font-medium text-slate-500">
+                          阅读量
+                        </th>
+                        <th className="px-4 py-2.5 text-right text-xs font-medium text-slate-500">
+                          报名数
+                        </th>
+                        <th className="px-4 py-2.5 text-right text-xs font-medium text-slate-500">
+                          当日转化率
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {slicedStats.map((s, idx) => {
+                        const dailyRate =
+                          s.signups > 0 && s.views > 0
+                            ? ((s.signups / s.views) * 100).toFixed(1) + "%"
+                            : "0.0%";
+                        return (
+                          <tr
+                            key={s.date}
+                            className={cn(
+                              "border-b border-slate-50",
+                              idx < slicedStats.length - 1 && "hover:bg-slate-50/50"
+                            )}
+                          >
+                            <td className="px-4 py-2.5 text-slate-700">
+                              {s.date.slice(5)}
+                            </td>
+                            <td className="px-4 py-2.5 text-right text-slate-700 tabular-nums">
+                              {s.views.toLocaleString()}
+                            </td>
+                            <td className="px-4 py-2.5 text-right text-accent-600 tabular-nums font-medium">
+                              {s.signups.toLocaleString()}
+                            </td>
+                            <td className="px-4 py-2.5 text-right text-slate-700 tabular-nums">
+                              {dailyRate}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
               <div className="rounded-xl border border-slate-200 p-5">
                 <div className="flex items-center justify-between mb-4">
                   <h4 className="text-sm font-semibold text-slate-700">
-                    近 7 天转化趋势
+                    近 {slicedStats.length} 天转化趋势
                   </h4>
                   <div className="flex items-center gap-3 text-xs text-slate-500">
                     <span className="inline-flex items-center gap-1">
@@ -857,6 +1015,64 @@ export default function DashboardPage() {
                     labels={{ line1: "阅读量", line2: "报名数" }}
                     colors={{ line1: "#3b82f6", line2: "#f97316" }}
                   />
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-slate-200 p-5">
+                <h4 className="text-sm font-semibold text-slate-700 mb-4">
+                  运营动作
+                </h4>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
+                  <div>
+                    <p className="text-xs text-slate-500 mb-2.5 font-medium">
+                      推广状态
+                    </p>
+                    <div className="inline-flex rounded-lg border border-slate-200 p-0.5 bg-slate-50">
+                      {(["normal", "promoting", "paused"] as PromotionStatus[]).map(
+                        (status) => {
+                          const isActive = currentStatus === status;
+                          const meta = PROMOTION_STATUS_MAP[status];
+                          return (
+                            <button
+                              key={status}
+                              onClick={() => handleChangePromotionStatus(status)}
+                              className={cn(
+                                "px-3.5 py-1.5 text-xs font-medium rounded-md transition-all",
+                                isActive
+                                  ? "bg-primary-600 text-white shadow-sm"
+                                  : "text-slate-600 hover:text-slate-800 hover:bg-white"
+                              )}
+                            >
+                              {meta.label}
+                            </button>
+                          );
+                        }
+                      )}
+                    </div>
+                  </div>
+                  <div>
+                    <p className="text-xs text-slate-500 mb-2.5 font-medium">
+                      复盘备注
+                    </p>
+                    <div className="space-y-2">
+                      <textarea
+                        rows={3}
+                        value={promotionNoteInput}
+                        onChange={(e) => setPromotionNoteInput(e.target.value)}
+                        placeholder="记录本次推广复盘、效果评估、后续建议..."
+                        className="w-full px-3 py-2 rounded-lg border border-slate-200 text-sm text-slate-700 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent resize-none"
+                      />
+                      <div className="flex justify-end">
+                        <Button
+                          size="sm"
+                          variant="primary"
+                          onClick={handleSavePromotionNote}
+                        >
+                          保存备注
+                        </Button>
+                      </div>
+                    </div>
+                  </div>
                 </div>
               </div>
             </div>

@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, type ReactNode } from "react";
 import { useNavigate, useParams, Link } from "react-router-dom";
 import {
   ArrowLeft,
@@ -25,6 +25,55 @@ import { STATUS_BADGE_MAP } from "@/types";
 import RichEditor from "@/components/content/RichEditor";
 import CoverUploader from "@/components/content/CoverUploader";
 import ActivityConfig from "@/components/content/ActivityConfig";
+
+const KEYWORD_PATTERNS: { keyword: string; className: string }[] = [
+  { keyword: "首次发布", className: "text-primary-700 font-semibold" },
+  { keyword: "重新发布", className: "text-emerald-700 font-semibold" },
+  { keyword: "删除至回收站", className: "text-red-600 font-semibold" },
+  { keyword: "批量删除", className: "text-red-600 font-semibold" },
+  { keyword: "从回收站恢复", className: "text-amber-600 font-semibold" },
+  { keyword: "定时发布自动生效", className: "text-purple-700 font-semibold" },
+  { keyword: "定时重新发布", className: "text-purple-700 font-semibold" },
+];
+
+function highlightNoteKeywords(note: string): ReactNode {
+  const sorted = [...KEYWORD_PATTERNS].sort(
+    (a, b) => b.keyword.length - a.keyword.length
+  );
+  const escaped = sorted.map((p) =>
+    p.keyword.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+  );
+  const regex = new RegExp(`(${escaped.join("|")})`, "g");
+
+  const parts: ReactNode[] = [];
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+  let keyCounter = 0;
+
+  while ((match = regex.exec(note)) !== null) {
+    if (match.index > lastIndex) {
+      parts.push(note.slice(lastIndex, match.index));
+    }
+    const matched = match[0];
+    const pattern = sorted.find((p) => p.keyword === matched);
+    if (pattern) {
+      parts.push(
+        <span key={keyCounter++} className={pattern.className}>
+          {matched}
+        </span>
+      );
+    } else {
+      parts.push(matched);
+    }
+    lastIndex = regex.lastIndex;
+  }
+
+  if (lastIndex < note.length) {
+    parts.push(note.slice(lastIndex));
+  }
+
+  return <>{parts}</>;
+}
 
 export default function ContentEditPage() {
   const navigate = useNavigate();
@@ -148,6 +197,26 @@ export default function ContentEditPage() {
   };
 
   const getTagById = (tagId: string) => tags.find((t) => t.id === tagId);
+
+  const statusHistory = existing?.statusHistory || [];
+
+  const publishCount = useMemo(() => {
+    let count = 0;
+    statusHistory.forEach((h) => {
+      if (h.note) {
+        if (h.note.includes("首次发布")) count++;
+        if (h.note.includes("重新发布")) count++;
+      }
+    });
+    return count;
+  }, [statusHistory]);
+
+  const hasFirstPublish = statusHistory.some(
+    (h) => h.note && h.note.includes("首次发布")
+  );
+  const hasRepublish = statusHistory.some(
+    (h) => h.note && h.note.includes("重新发布")
+  );
 
   return (
     <div className="space-y-6">
@@ -390,13 +459,24 @@ export default function ContentEditPage() {
                 <History className="w-5 h-5 text-slate-500" />
                 <h2 className="text-lg font-semibold text-slate-800">发布记录</h2>
               </div>
+              {statusHistory.length > 0 && (
+                <div className="rounded-lg bg-slate-50 p-3 border border-slate-100 text-xs text-slate-600">
+                  <p>本次内容共经历 {statusHistory.length} 次状态变更</p>
+                  {hasFirstPublish && (
+                    <p className="mt-1">曾 {publishCount} 次发布</p>
+                  )}
+                  {!hasFirstPublish && hasRepublish && (
+                    <p className="mt-1">曾 {publishCount} 次发布</p>
+                  )}
+                </div>
+              )}
               <div className="space-y-0">
-                {(existing.statusHistory || []).length === 0 ? (
+                {statusHistory.length === 0 ? (
                   <p className="text-sm text-slate-400 py-4 text-center">
                     暂无状态变更记录
                   </p>
                 ) : (
-                  (existing.statusHistory || [])
+                  statusHistory
                     .slice()
                     .reverse()
                     .map((item, idx, arr) => {
@@ -465,7 +545,7 @@ export default function ContentEditPage() {
                             </div>
                             {item.note && (
                               <p className="text-sm text-slate-600 mt-1.5">
-                                {item.note}
+                                {highlightNoteKeywords(item.note)}
                               </p>
                             )}
                           </div>

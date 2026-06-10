@@ -1,4 +1,4 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect } from "react";
 import { Link } from "react-router-dom";
 import {
   Plus,
@@ -22,8 +22,27 @@ import {
 } from "lucide-react";
 import { useAppStore } from "@/store/useAppStore";
 import { STATUS_BADGE_MAP, CONTENT_TYPE_MAP } from "@/types";
+import type { ContentStatus } from "@/types";
 import { cn } from "@/lib/utils";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+
+type BatchAction = "withdraw" | "pin" | "unpin" | "delete";
+
+interface BatchResult {
+  action: BatchAction;
+  actionLabel: string;
+  success: number;
+  skipped: number;
+}
+
+const STATUS_ICON_MAP: Record<ContentStatus, string> = {
+  draft: "📋",
+  published: "✅",
+  scheduled: "⏰",
+  reviewing: "📝",
+  withdrawn: "♻️",
+  deleted: "🗑️",
+};
 
 export default function ContentListPage() {
   const contents = useAppStore((s) => s.contents);
@@ -40,6 +59,7 @@ export default function ContentListPage() {
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [batchResult, setBatchResult] = useState<BatchResult | null>(null);
 
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [confirmConfig, setConfirmConfig] = useState<{
@@ -86,6 +106,17 @@ export default function ContentListPage() {
     { value: "withdrawn", label: "已撤回" },
   ];
 
+  const selectedStatusCounts = useMemo(() => {
+    const counts = new Map<ContentStatus, number>();
+    selectedIds.forEach((id) => {
+      const c = contents.find((x) => x.id === id);
+      if (c) {
+        counts.set(c.status, (counts.get(c.status) || 0) + 1);
+      }
+    });
+    return counts;
+  }, [selectedIds, contents]);
+
   const toggleAll = () => {
     if (allChecked) {
       setSelectedIds((prev) => {
@@ -126,31 +157,68 @@ export default function ContentListPage() {
     [selectedIds, contents]
   );
 
+  const selectedDeleted = useMemo(
+    () => contents.filter((c) => selectedIds.has(c.id) && c.status === "deleted").length,
+    [selectedIds, contents]
+  );
+
+  const showBatchResult = (result: BatchResult) => {
+    setBatchResult(result);
+    const timer = setTimeout(() => {
+      setBatchResult((cur) => (cur && cur.action === result.action ? null : cur));
+    }, 3000);
+    return () => clearTimeout(timer);
+  };
+
+  const getSkipReason = (action: BatchAction): string => {
+    switch (action) {
+      case "withdraw":
+        return "仅「已发布」内容可撤回";
+      case "delete":
+        return "已删除内容自动跳过";
+      case "pin":
+      case "unpin":
+        return "已删除内容自动跳过";
+    }
+  };
+
   const handleBatchWithdraw = () => {
-    if (selectedPublished === 0) return;
+    const total = selectedIds.size;
+    const skipped = total - selectedPublished;
     setConfirmConfig({
       title: `确认批量撤回 ${selectedPublished} 条内容？`,
-      description: "撤回后内容将变为「已撤回」状态，不会出现在回收站，可重新编辑后再次发布。",
+      description: `将对 ${selectedPublished} 条已发布内容执行撤回操作，其余 ${skipped} 条非已发布会自动跳过，确认？`,
       mode: "default",
       onConfirm: () => {
-        batchWithdrawContent(Array.from(selectedIds));
+        const { success, skipped } = batchWithdrawContent(Array.from(selectedIds));
         clearSelection();
         setConfirmOpen(false);
+        showBatchResult({
+          action: "withdraw",
+          actionLabel: "批量撤回",
+          success,
+          skipped,
+        });
       },
     });
     setConfirmOpen(true);
   };
 
   const handleBatchDelete = () => {
-    if (selectedNonDeleted === 0) return;
     setConfirmConfig({
       title: `确认批量删除 ${selectedNonDeleted} 条内容？`,
-      description: "删除后内容将移入回收站，可在 30 天内恢复。",
+      description: `将对 ${selectedNonDeleted} 条非已删除内容执行删除，其余 ${selectedDeleted} 条已删除自动跳过，确认？`,
       mode: "danger",
       onConfirm: () => {
-        batchDeleteContent(Array.from(selectedIds));
+        const { success, skipped } = batchDeleteContent(Array.from(selectedIds));
         clearSelection();
         setConfirmOpen(false);
+        showBatchResult({
+          action: "delete",
+          actionLabel: "批量删除",
+          success,
+          skipped,
+        });
       },
     });
     setConfirmOpen(true);
@@ -158,9 +226,35 @@ export default function ContentListPage() {
 
   const handleBatchPin = (pinned: boolean) => {
     if (selectedIds.size === 0) return;
-    batchPinContent(Array.from(selectedIds), pinned);
-    clearSelection();
+    const action: BatchAction = pinned ? "pin" : "unpin";
+    const actionLabel = pinned ? "批量置顶" : "批量取消置顶";
+    setConfirmConfig({
+      title: `确认${actionLabel} ${selectedNonDeleted} 条内容？`,
+      description: `将对 ${selectedNonDeleted} 条非已删除内容执行置顶切换，其余自动跳过，确认？`,
+      mode: "default",
+      onConfirm: () => {
+        const { success, skipped } = batchPinContent(Array.from(selectedIds), pinned);
+        clearSelection();
+        setConfirmOpen(false);
+        showBatchResult({
+          action,
+          actionLabel,
+          success,
+          skipped,
+        });
+      },
+    });
+    setConfirmOpen(true);
   };
+
+  const orderedStatusList: ContentStatus[] = [
+    "draft",
+    "published",
+    "scheduled",
+    "reviewing",
+    "withdrawn",
+    "deleted",
+  ];
 
   return (
     <div className="space-y-6">
@@ -230,6 +324,26 @@ export default function ContentListPage() {
               <Check className="w-3.5 h-3.5" />
               已选 {selectedIds.size} 项
             </span>
+            <div className="flex items-center gap-1.5 flex-wrap">
+              {orderedStatusList
+                .filter((s) => (selectedStatusCounts.get(s) || 0) > 0)
+                .map((status) => {
+                  const count = selectedStatusCounts.get(status)!;
+                  const badge = STATUS_BADGE_MAP[status];
+                  return (
+                    <span
+                      key={status}
+                      className={cn(
+                        "inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-xs font-medium",
+                        badge.className
+                      )}
+                    >
+                      {STATUS_ICON_MAP[status]}
+                      {badge.label} {count}
+                    </span>
+                  );
+                })}
+            </div>
             {selectedPublished > 0 && (
               <button
                 onClick={handleBatchWithdraw}
@@ -529,6 +643,44 @@ export default function ContentListPage() {
           onConfirm={confirmConfig.onConfirm}
           confirmText={confirmConfig.confirmText}
         />
+      )}
+
+      {batchResult && (
+        <div className="fixed bottom-6 right-6 z-50 bg-white rounded-xl shadow-xl border border-slate-200 p-4 w-80 animate-in fade-in slide-in-from-bottom-4">
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-start gap-3">
+              <div className="w-9 h-9 rounded-lg bg-emerald-100 flex items-center justify-center shrink-0">
+                <Check className="w-5 h-5 text-emerald-600" />
+              </div>
+              <div className="flex-1 min-w-0">
+                <p className="text-sm font-semibold text-slate-800">
+                  {batchResult.actionLabel} 完成
+                </p>
+                <p className="text-xs text-slate-500 mt-1">
+                  成功 <span className="font-medium text-emerald-600">{batchResult.success}</span> 条，跳过{" "}
+                  <span className="font-medium text-slate-500">{batchResult.skipped}</span> 条
+                  {batchResult.skipped > 0 && (
+                    <span className="block mt-1 text-slate-400">
+                      {getSkipReason(batchResult.action)}
+                    </span>
+                  )}
+                </p>
+              </div>
+            </div>
+            <button
+              onClick={() => setBatchResult(null)}
+              className="w-7 h-7 rounded-md flex items-center justify-center text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition-colors shrink-0"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          <button
+            onClick={() => setBatchResult(null)}
+            className="mt-3 w-full h-8 rounded-lg bg-slate-100 text-slate-700 text-xs font-medium hover:bg-slate-200 transition-colors"
+          >
+            知道了
+          </button>
+        </div>
       )}
     </div>
   );

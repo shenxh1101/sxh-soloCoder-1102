@@ -7,11 +7,19 @@ export type ContentStatus =
   | "withdrawn"
   | "deleted";
 
+export type PromotionStatus = "normal" | "promoting" | "paused";
+
 export interface StatusHistoryItem {
   status: ContentStatus;
   changedAt: string;
   changedBy: string;
   note?: string;
+}
+
+export interface DailyStatItem {
+  date: string;
+  views: number;
+  signups: number;
 }
 
 export interface Content {
@@ -37,6 +45,32 @@ export interface Content {
   createdAt: string;
   updatedAt: string;
   statusHistory?: StatusHistoryItem[];
+  promotionStatus?: PromotionStatus;
+  promotionNote?: string;
+  dailyStats?: DailyStatItem[];
+}
+
+export interface ActivityReportBlock {
+  highConversion: {
+    id: string;
+    title: string;
+    views: number;
+    signupCount: number;
+    rate: number;
+  }[];
+  fillingUp: {
+    id: string;
+    title: string;
+    signupCount: number;
+    signupLimit: number;
+    ratio: number;
+  }[];
+  expired: {
+    id: string;
+    title: string;
+    signupDeadline: string;
+    signupCount: number;
+  }[];
 }
 
 export interface Category {
@@ -86,8 +120,24 @@ export interface WeeklyReport {
     categoryBreakdown: { name: string; count: number }[];
     topContents: { title: string; views: number; id: string }[];
   };
+  activitySection: ActivityReportBlock;
   generatedAt: string;
 }
+
+export const PROMOTION_STATUS_MAP: Record<PromotionStatus, StatusBadgeMeta> = {
+  normal: {
+    label: "未推广",
+    className: "bg-slate-100 text-slate-600 border-slate-200",
+  },
+  promoting: {
+    label: "推广中",
+    className: "bg-primary-50 text-primary-700 border-primary-100",
+  },
+  paused: {
+    label: "暂停推广",
+    className: "bg-amber-50 text-amber-700 border-amber-100",
+  },
+};
 
 export interface ViewTrendItem {
   date: string;

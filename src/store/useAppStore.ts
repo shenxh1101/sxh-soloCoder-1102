@@ -8,6 +8,8 @@ import type {
   ViewTrendItem,
   ContentStatus,
   StatusHistoryItem,
+  PromotionStatus,
+  DailyStatItem,
 } from "@/types";
 import { loadFromStorage, saveToStorage, generateId } from "@/utils/storage";
 import {
@@ -41,9 +43,13 @@ interface AppState {
   duplicateContent: (id: string) => Content;
   pinContent: (id: string, pinned: boolean) => void;
   withdrawContent: (id: string) => void;
-  batchPinContent: (ids: string[], pinned: boolean) => void;
-  batchWithdrawContent: (ids: string[]) => void;
-  batchDeleteContent: (ids: string[]) => void;
+  batchPinContent: (ids: string[], pinned: boolean) => { success: number; skipped: number };
+  batchWithdrawContent: (ids: string[]) => { success: number; skipped: number };
+  batchDeleteContent: (ids: string[]) => { success: number; skipped: number };
+
+  setPromotionStatus: (id: string, status: PromotionStatus) => void;
+  setPromotionNote: (id: string, note: string) => void;
+  ensureDailyStats: (id: string) => DailyStatItem[];
 
   createCategory: (data: Partial<Category>) => Category;
   updateCategory: (id: string, data: Partial<Category>) => void;
@@ -81,6 +87,72 @@ function buildInitialData(): {
   const reviews = createMockReviews(contents);
   const viewTrends = createMockViewTrends(14);
   return { contents, categories, reviews, tags, viewTrends };
+}
+
+function formatDate(date: Date): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  const d = String(date.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+function generateDailyStats(
+  publishedAt: string,
+  totalViews: number,
+  totalSignups: number
+): DailyStatItem[] {
+  const start = new Date(publishedAt);
+  start.setHours(0, 0, 0, 0);
+  const end = new Date();
+  end.setHours(0, 0, 0, 0);
+  const diffMs = end.getTime() - start.getTime();
+  const diffDays = Math.floor(diffMs / (24 * 60 * 60 * 1000));
+  const N = Math.max(1, diffDays + 1);
+
+  const ratio = 0.7 + Math.random() * 0.4;
+  const weights: number[] = [];
+  let weightSum = 0;
+  for (let i = 0; i < N; i++) {
+    const w = Math.pow(ratio, N - 1 - i) * (0.8 + Math.random() * 0.4);
+    weights.push(w);
+    weightSum += w;
+  }
+
+  const stats: DailyStatItem[] = [];
+  let viewsLeft = totalViews;
+  let signupsLeft = totalSignups;
+
+  for (let i = 0; i < N; i++) {
+    const date = new Date(start);
+    date.setDate(start.getDate() + i);
+    const isLast = i === N - 1;
+    const weight = weights[i];
+    const share = weight / weightSum;
+
+    let views: number;
+    let signups: number;
+
+    if (isLast) {
+      views = Math.max(0, viewsLeft);
+      signups = Math.max(0, signupsLeft);
+    } else {
+      views = Math.round(totalViews * share);
+      signups = Math.round(totalSignups * share);
+      views = Math.min(views, viewsLeft);
+      signups = Math.min(signups, signupsLeft);
+    }
+
+    viewsLeft -= views;
+    signupsLeft -= signups;
+
+    stats.push({
+      date: formatDate(date),
+      views,
+      signups,
+    });
+  }
+
+  return stats;
 }
 
 export const useAppStore = create<AppState>((set, get) => ({
@@ -136,6 +208,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   createContent: (data) => {
     const now = new Date().toISOString();
     const initStatus = data.status || "draft";
+    const initialNote = initStatus === "published" ? "创建并立即发布" : "创建内容";
     const content: Content = {
       id: generateId("ctn"),
       title: data.title || "未命名内容",
@@ -157,8 +230,11 @@ export const useAppStore = create<AppState>((set, get) => ({
       author: CURRENT_USER,
       createdAt: now,
       updatedAt: now,
+      promotionStatus: "normal",
+      promotionNote: undefined,
+      dailyStats: undefined,
       statusHistory: [
-        { status: initStatus, changedAt: now, changedBy: CURRENT_USER, note: "创建内容" },
+        { status: initStatus, changedAt: now, changedBy: CURRENT_USER, note: initialNote },
       ],
     };
     const contents = [content, ...get().contents];
@@ -171,7 +247,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const now = new Date().toISOString();
     const contents = get().contents.map((c) => {
       if (c.id !== id) return c;
-      const next = { ...c, ...data, updatedAt: now };
+      const next: Content = { ...c, ...data, updatedAt: now };
       if (data.status && data.status !== c.status) {
         const history: StatusHistoryItem = {
           status: data.status as ContentStatus,
@@ -181,14 +257,14 @@ export const useAppStore = create<AppState>((set, get) => ({
         const map: Record<ContentStatus, string> = {
           draft: "保存为草稿",
           scheduled: "设置定时发布",
-          published: "已发布",
+          published: c.publishedAt ? "重新发布" : "首次发布",
           reviewing: "提交审核",
           withdrawn: "撤回已发布",
           deleted: "删除至回收站",
         };
         history.note = map[data.status as ContentStatus] || "状态变更";
         next.statusHistory = [...(c.statusHistory || []), history];
-        if (data.status === "published" && !next.publishedAt) {
+        if (data.status === "published") {
           next.publishedAt = now;
         }
       }
@@ -200,34 +276,46 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   deleteContent: (id) => {
     const now = new Date().toISOString();
-    const contents = get().contents.map((c) =>
-      c.id === id
-        ? {
-            ...c,
-            status: "deleted" as const,
-            deletedAt: now,
-            deleter: CURRENT_USER,
-            updatedAt: now,
-          }
-        : c
-    );
+    const contents = get().contents.map((c) => {
+      if (c.id !== id) return c;
+      const history: StatusHistoryItem = {
+        status: "deleted",
+        changedAt: now,
+        changedBy: CURRENT_USER,
+        note: "删除至回收站",
+      };
+      return {
+        ...c,
+        status: "deleted" as const,
+        deletedAt: now,
+        deleter: CURRENT_USER,
+        updatedAt: now,
+        statusHistory: [...(c.statusHistory || []), history],
+      };
+    });
     set({ contents });
     setTimeout(() => get()._persist(), 0);
   },
 
   restoreContent: (id) => {
     const now = new Date().toISOString();
-    const contents = get().contents.map((c) =>
-      c.id === id
-        ? {
-            ...c,
-            status: "draft" as const,
-            deletedAt: undefined,
-            deleter: undefined,
-            updatedAt: now,
-          }
-        : c
-    );
+    const contents = get().contents.map((c) => {
+      if (c.id !== id) return c;
+      const history: StatusHistoryItem = {
+        status: "draft",
+        changedAt: now,
+        changedBy: CURRENT_USER,
+        note: "从回收站恢复至草稿",
+      };
+      return {
+        ...c,
+        status: "draft" as const,
+        deletedAt: undefined,
+        deleter: undefined,
+        updatedAt: now,
+        statusHistory: [...(c.statusHistory || []), history],
+      };
+    });
     set({ contents });
     setTimeout(() => get()._persist(), 0);
   },
@@ -260,6 +348,9 @@ export const useAppStore = create<AppState>((set, get) => ({
       scheduledAt: undefined,
       deletedAt: undefined,
       deleter: undefined,
+      promotionStatus: undefined,
+      promotionNote: undefined,
+      dailyStats: undefined,
       createdAt: now,
       updatedAt: now,
       author: CURRENT_USER,
@@ -279,6 +370,40 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   withdrawContent: (id) => {
     get().updateContent(id, { status: "withdrawn" });
+  },
+
+  setPromotionStatus: (id, status) => {
+    const now = new Date().toISOString();
+    const contents = get().contents.map((c) =>
+      c.id === id ? { ...c, promotionStatus: status, updatedAt: now } : c
+    );
+    set({ contents });
+    setTimeout(() => get()._persist(), 0);
+  },
+
+  setPromotionNote: (id, note) => {
+    const now = new Date().toISOString();
+    const contents = get().contents.map((c) =>
+      c.id === id ? { ...c, promotionNote: note, updatedAt: now } : c
+    );
+    set({ contents });
+    setTimeout(() => get()._persist(), 0);
+  },
+
+  ensureDailyStats: (id) => {
+    const content = get().contents.find((c) => c.id === id);
+    if (!content) return [];
+    if (content.dailyStats && content.dailyStats.length > 0) {
+      return content.dailyStats;
+    }
+    const publishTime = content.publishedAt || content.createdAt;
+    const stats = generateDailyStats(publishTime, content.views, content.signupCount);
+    const contents = get().contents.map((c) =>
+      c.id === id ? { ...c, dailyStats: stats } : c
+    );
+    set({ contents });
+    setTimeout(() => get()._persist(), 0);
+    return stats;
   },
 
   createCategory: (data) => {
@@ -333,11 +458,22 @@ export const useAppStore = create<AppState>((set, get) => ({
     const rv = get().reviews.find((r) => r.id === id);
     let contents = get().contents;
     if (rv) {
-      contents = contents.map((c) =>
-        c.id === rv.contentId
-          ? { ...c, status: "published" as const, updatedAt: now }
-          : c
-      );
+      contents = contents.map((c) => {
+        if (c.id !== rv.contentId) return c;
+        const history: StatusHistoryItem = {
+          status: "published",
+          changedAt: now,
+          changedBy: CURRENT_USER,
+          note: "审核通过后发布",
+        };
+        return {
+          ...c,
+          status: "published" as const,
+          publishedAt: now,
+          updatedAt: now,
+          statusHistory: [...(c.statusHistory || []), history],
+        };
+      });
     }
     set({ reviews, contents });
     setTimeout(() => get()._persist(), 0);
@@ -410,6 +546,16 @@ export const useAppStore = create<AppState>((set, get) => ({
         new Date(c.scheduledAt).getTime() <= now
       ) {
         changed = true;
+        const isRepublish = !!c.publishedAt;
+        const historyNote = isRepublish
+          ? "定时重新发布自动生效"
+          : "定时发布自动生效";
+        const history: StatusHistoryItem = {
+          status: "published",
+          changedAt: c.scheduledAt,
+          changedBy: CURRENT_USER,
+          note: historyNote,
+        };
         return {
           ...c,
           status: "published" as const,
@@ -418,7 +564,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           updatedAt: nowISO,
           statusHistory: [
             ...(c.statusHistory || []),
-            { status: "published" as const, changedAt: nowISO, changedBy: CURRENT_USER, note: "定时发布自动生效" },
+            history,
           ],
         };
       }
@@ -431,43 +577,68 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   batchPinContent: (ids, pinned) => {
-    if (ids.length === 0) return;
+    if (ids.length === 0) return { success: 0, skipped: 0 };
     const now = new Date().toISOString();
     const idSet = new Set(ids);
-    const contents = get().contents.map((c) =>
-      idSet.has(c.id) ? { ...c, isPinned: pinned, updatedAt: now } : c
-    );
+    let success = 0;
+    const contents = get().contents.map((c) => {
+      if (!idSet.has(c.id)) return c;
+      if (c.status === "deleted") return c;
+      success++;
+      return { ...c, isPinned: pinned, updatedAt: now };
+    });
+    const skipped = ids.length - success;
     set({ contents });
     setTimeout(() => get()._persist(), 0);
+    return { success, skipped };
   },
 
   batchWithdrawContent: (ids) => {
-    if (ids.length === 0) return;
+    if (ids.length === 0) return { success: 0, skipped: 0 };
     const now = new Date().toISOString();
     const idSet = new Set(ids);
+    let success = 0;
     const contents = get().contents.map((c) => {
       if (!idSet.has(c.id)) return c;
       if (c.status !== "published") return c;
+      success++;
+      const history: StatusHistoryItem = {
+        status: "withdrawn",
+        changedAt: now,
+        changedBy: CURRENT_USER,
+        note: "批量撤回",
+      };
       return {
         ...c,
         status: "withdrawn" as const,
         updatedAt: now,
         statusHistory: [
           ...(c.statusHistory || []),
-          { status: "withdrawn" as const, changedAt: now, changedBy: CURRENT_USER, note: "批量撤回" },
+          history,
         ],
       };
     });
+    const skipped = ids.length - success;
     set({ contents });
     setTimeout(() => get()._persist(), 0);
+    return { success, skipped };
   },
 
   batchDeleteContent: (ids) => {
-    if (ids.length === 0) return;
+    if (ids.length === 0) return { success: 0, skipped: 0 };
     const now = new Date().toISOString();
     const idSet = new Set(ids);
+    let success = 0;
     const contents = get().contents.map((c) => {
-      if (!idSet.has(c.id) || c.status === "deleted") return c;
+      if (!idSet.has(c.id)) return c;
+      if (c.status === "deleted") return c;
+      success++;
+      const history: StatusHistoryItem = {
+        status: "deleted",
+        changedAt: now,
+        changedBy: CURRENT_USER,
+        note: "批量删除",
+      };
       return {
         ...c,
         status: "deleted" as const,
@@ -476,12 +647,14 @@ export const useAppStore = create<AppState>((set, get) => ({
         updatedAt: now,
         statusHistory: [
           ...(c.statusHistory || []),
-          { status: "deleted" as const, changedAt: now, changedBy: CURRENT_USER, note: "批量删除" },
+          history,
         ],
       };
     });
+    const skipped = ids.length - success;
     set({ contents });
     setTimeout(() => get()._persist(), 0);
+    return { success, skipped };
   },
 
   toggleSidebar: () =>
